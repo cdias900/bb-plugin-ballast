@@ -14,6 +14,7 @@ import { userInfo } from "node:os";
 import { buildPlan } from "../lib/relieve.ts";
 
 const ME = userInfo().username;
+const MY_UID = userInfo().uid;
 
 const config = {
   protectedPorts: new Set(),
@@ -48,6 +49,7 @@ const row = (over = {}) => ({
   cpuPercent: 0,
   command: "cmd",
   name: "cmd",
+  uid: MY_UID,
   user: ME,
   kind: "browser-automation",
   threadId: null,

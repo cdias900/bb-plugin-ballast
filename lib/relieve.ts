@@ -103,7 +103,7 @@ export function authorize(
     const row = byPid.get(pid);
     // Gone already is not a refusal — the rest of the tree is still actionable.
     if (row === undefined) continue;
-    if (row.user !== userInfo().username) {
+    if (row.uid !== userInfo().uid) {
       return { ok: false, refusal: `owned by ${row.user}, not the current user` };
     }
     if (row.ageSeconds < MIN_AGE_SECONDS) {

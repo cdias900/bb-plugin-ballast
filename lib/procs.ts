@@ -168,15 +168,15 @@ export function classify(command: string, name: string): ProcessKind {
  * never from adding this column up.
  */
 export async function readProcesses(): Promise<ProcessRow[]> {
-  const { stdout } = await run("ps -axo pid=,ppid=,rss=,etime=,pcpu=,user=,command=", {
+  const { stdout } = await run("ps -axo pid=,ppid=,rss=,etime=,pcpu=,uid=,user=,command=", {
     timeout: 15_000,
     maxBuffer: 32 * 1024 * 1024,
   });
   const rows: ProcessRow[] = [];
   for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\S+)\s+(.*)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
     if (match === null) continue;
-    const command = match[7];
+    const command = match[8];
     const name = processName(command);
     rows.push({
       pid: Number(match[1]),
@@ -184,7 +184,8 @@ export async function readProcesses(): Promise<ProcessRow[]> {
       rssBytes: Number(match[3]) * 1024,
       ageSeconds: parseEtime(match[4]),
       cpuPercent: Number(match[5]),
-      user: match[6],
+      uid: Number(match[6]),
+      user: match[7],
       command,
       name,
       kind: classify(command, name),

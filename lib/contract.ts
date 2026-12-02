@@ -120,6 +120,7 @@ export const processSchema = z.object({
   command: z.string(),
   /** argv[0]'s basename, for a short label. */
   name: z.string(),
+  uid: z.number(),
   user: z.string(),
   kind: processKindSchema,
   /** The BB thread this process belongs to, when the path or argv says so. */

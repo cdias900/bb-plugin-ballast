@@ -12,6 +12,7 @@ import { authorize } from "../lib/relieve.ts";
 import { DEFAULT_THRESHOLDS, evaluatePressure, worst } from "../lib/pressure.ts";
 
 const ME = userInfo().username;
+const MY_UID = userInfo().uid;
 
 const config = {
   protectedPorts: new Set([3000]),
@@ -28,6 +29,7 @@ const row = (over = {}) => ({
   cpuPercent: 0,
   command: "chrome-headless-shell --headless",
   name: "chrome-headless-shell",
+  uid: MY_UID,
   user: ME,
   kind: "browser-automation",
   threadId: null,
@@ -94,7 +96,7 @@ test("the default configuration protects no ports at all", () => {
 });
 
 test("another user's process is refused", () => {
-  const result = authorize(consumer(), [row({ user: "root" })], config, new Set());
+  const result = authorize(consumer(), [row({ uid: 0, user: "root" })], config, new Set());
   assert.equal(result.ok, false);
   assert.match(result.refusal, /not the current user/);
 });
@@ -120,7 +122,7 @@ test("a protected thread's processes are refused", () => {
 });
 
 test("a refusal on any member refuses the tree, not just that member", () => {
-  const rows = [row({ pid: 100 }), row({ pid: 101, user: "root" })];
+  const rows = [row({ pid: 100 }), row({ pid: 101, uid: 0, user: "root" })];
   const result = authorize(consumer({ pids: [100, 101] }), rows, config, new Set());
   assert.equal(result.ok, false);
 });
@@ -198,4 +200,9 @@ test("worst() orders the ladder", () => {
   assert.equal(worst("ok", "watch"), "watch");
   assert.equal(worst("critical", "warn"), "critical");
   assert.equal(worst("warn", "warn"), "warn");
+});
+
+test("ownership is decided by uid, so a username ps truncates still counts as mine", () => {
+  const result = authorize(consumer(), [row({ user: `${ME.slice(0, 7)}+` })], config, new Set());
+  assert.equal(result.ok, true);
 });
