@@ -41,6 +41,7 @@ import { DEFAULT_THRESHOLDS, evaluatePressure, usedFraction } from "./lib/pressu
 import { groupByThread, groupConsumers, readProcesses, totalsByKind } from "./lib/procs";
 import { applyRelief, buildPlan, type RelieveConfig } from "./lib/relieve";
 import { Store, MIGRATIONS } from "./lib/store";
+import { hostContract } from "./lib/host-contract";
 import { cadenceMs, parseLines, parsePorts } from "./lib/policy";
 import {
   ellipsize,
@@ -151,6 +152,7 @@ function renderPlan(plan: Plan, options?: { verbose?: boolean }): string {
 export default async function plugin(bb: BbPluginApi) {
   bb.log.info("loaded");
 
+  const hostClient = bb.hosts.experimental_client({ contract: hostContract });
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   const store = new Store(db);
@@ -337,13 +339,22 @@ export default async function plugin(bb: BbPluginApi) {
     pathsByThread: Array<{ threadId: string; path: string }>;
   } | null = null;
 
+  const THREAD_PAGE = 500;
+
+  async function* listAllThreads() {
+    for (let offset = 0; ; offset += THREAD_PAGE) {
+      const page = await bb.sdk.threads.list({ includeHidden: true, limit: THREAD_PAGE, offset });
+      yield* page;
+      if (page.length < THREAD_PAGE) return;
+    }
+  }
+
   async function readThreadTitles(): Promise<NonNullable<typeof threadCache>> {
     if (threadCache !== null && Date.now() - threadCache.at < THREAD_CACHE_MS) return threadCache;
     const titles = new Map<string, string>();
     const pathsByThread: Array<{ threadId: string; path: string }> = [];
     try {
-      const threads = await bb.sdk.threads.list({ includeHidden: true });
-      for (const thread of threads) {
+      for await (const thread of listAllThreads()) {
         const title = thread.title ?? thread.titleFallback ?? thread.id;
         titles.set(thread.id, title);
         const path = thread.environmentPath;
@@ -1261,6 +1272,21 @@ export default async function plugin(bb: BbPluginApi) {
               `${formatLocalStamp(event.atMs)}  ` +
               `${event.level.padEnd(8)} ${event.action.padEnd(10)} ${event.detail}`,
           );
+          return ok(lines.join("\n"));
+        }
+
+        case "hosts": {
+          const hosts = await bb.sdk.hosts.list();
+          const lines: string[] = [];
+          for (const host of hosts) {
+            try {
+              const { sample } = await hostClient.call("sample", { cursor: null }, { hostId: host.id });
+              const procs = await hostClient.call("processes", {}, { hostId: host.id });
+              lines.push(`${host.name} (${host.id}, ${procs.platform}/${procs.hostname}): total ${formatBytes(sample.totalBytes)}, headroom ${formatBytes(sample.headroomBytes)}, ${procs.rows.length} processes`);
+            } catch (cause) {
+              lines.push(`${host.name} (${host.id}): ${cause instanceof Error ? cause.message : String(cause)}`);
+            }
+          }
           return ok(lines.join("\n"));
         }
 
