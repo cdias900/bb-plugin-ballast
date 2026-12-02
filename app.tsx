@@ -4,7 +4,7 @@
 // is `h-full min-h-0 overflow-hidden` and every scroll happens inside a
 // `min-h-0 flex-1 overflow-y-auto` region, so the page itself never scrolls and
 // the pressure band stays pinned while you read the consumer list under it.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { definePluginApp, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -43,15 +43,21 @@ function useOverview(hostId: string | null) {
   const rpc = useRpc<typeof rpcContract>();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestedHost = useRef(hostId);
+  requestedHost.current = hostId;
 
   const load = useCallback(() => {
     rpc.call("overview", hostId === null ? {} : { hostId }).then(
       (next) => {
+        if (requestedHost.current !== hostId) return;
         setData(next);
         setError(null);
-        selectHost(next.hostId);
+        if (hostId === null) selectHost(next.hostId);
       },
-      (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
+      (cause: unknown) => {
+        if (requestedHost.current !== hostId) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+      },
     );
   }, [rpc, hostId]);
 

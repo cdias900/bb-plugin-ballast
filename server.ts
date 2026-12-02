@@ -1097,6 +1097,16 @@ export default async function plugin(bb: BbPluginApi) {
           continue;
         }
 
+        const anyRungEnabled =
+          config.throttleFleet ||
+          config.steerThreads ||
+          config.autoRelieve !== "off" ||
+          config.agentEscalation;
+        if (!anyRungEnabled) {
+          await sleep(cadenceMs(config, level), signal);
+          continue;
+        }
+
         // Tier two: who is holding it. Only reached at `watch` or above, and
         // only when a rung might actually act.
         const snap = await snapshot(host, config, 0);
@@ -1247,8 +1257,9 @@ export default async function plugin(bb: BbPluginApi) {
   bb.agents.contributeInstructions(({ threadId }) => {
     const hostId = threadCache?.hostByThread.get(threadId);
     const host = hostId === undefined ? undefined : hostStates.get(hostId);
-    const pressure = host?.lastPressure ?? null;
-    if (host === undefined || pressure === null || pressure.level === "ok") return null;
+    if (host === undefined) return pressuredMachinesNotice();
+    const pressure = host.lastPressure;
+    if (pressure === null || pressure.level === "ok") return null;
     const { sample } = pressure;
     return [
       `Memory pressure on this machine (${host.name}) is ${pressure.level.toUpperCase()}: ` +
@@ -1266,6 +1277,26 @@ export default async function plugin(bb: BbPluginApi) {
       .filter((line) => line !== "")
       .join("\n");
   });
+
+  function pressuredMachinesNotice(): string | null {
+    const pressured = [...hostStates.values()].filter(
+      (host) => host.connected && host.lastPressure !== null && host.lastPressure.level !== "ok",
+    );
+    if (pressured.length === 0) return null;
+    const lines = pressured.map((host) => {
+      const pressure = host.lastPressure as Pressure;
+      return (
+        `- ${host.name}: ${pressure.level.toUpperCase()}, ` +
+        `${formatBytes(pressure.sample.headroomBytes)} headroom. ${pressure.reason}.`
+      );
+    });
+    return [
+      "Memory pressure on BB machines:",
+      ...lines,
+      "If this thread runs on one of them, check `ballast_status` before starting anything " +
+        "memory-hungry, and release browsers, dev servers and watchers you are done with.",
+    ].join("\n");
+  }
 
   bb.agents.registerTool({
     name: "ballast_status",

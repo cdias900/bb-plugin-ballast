@@ -105,10 +105,12 @@ refused rather than killed.
 
 ## Cost of running it
 
-A healthy machine costs one ~10 ms memory read a minute: no process table, no
-SDK calls. The expensive half runs only under pressure or when you are looking
-at it, is cached, and de-duplicates concurrent callers. The panel is push-driven
-and idles completely when hidden.
+A healthy machine costs one memory read a minute, made by Ballast's host entry
+on that machine and returned to the server over BB's host RPC: no process
+table. The process table is read only when you are looking at the panel, an
+agent asks, or a machine is under pressure with at least one rung switched on.
+Those reads are cached and de-duplicate concurrent callers. The panel is
+push-driven and idles completely when hidden.
 
 ## CLI
 
