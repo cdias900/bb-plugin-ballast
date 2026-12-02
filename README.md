@@ -1,17 +1,24 @@
 # Ballast
 
-Physical memory pressure for BB — what is holding your RAM, which thread took
-it, and how to shed load before the machine starts paging.
+Physical memory pressure for BB — what is holding your RAM on every machine BB
+runs agents on, which thread took it, and how to shed load before a machine
+starts paging.
 
 ![sidebar: Ballast 85%](assets/icon.svg)
 
 ## Install
 
 ```sh
-bb plugin install bb-plugin-ballast
+bb plugin install git:https://github.com/cdias900/bb-plugin-ballast.git
 ```
 
-Ballast's icon in the navigation rail carries the current RAM-used percentage
+This is a fork of
+[braedonsaunders/bb-plugin-ballast](https://github.com/braedonsaunders/bb-plugin-ballast)
+that adds multiple machines. Remove the upstream plugin first: both use the
+plugin id `ballast`.
+
+Ballast's icon in the navigation rail carries the RAM-used percentage of the
+busiest machine
 as a small badge (muted, then red, then a filled red pill as pressure climbs),
 adds a **Ballast** panel, and registers `bb ballast` plus three agent tools.
 
@@ -33,6 +40,19 @@ plus the rates that predict trouble:
 
 Each is graded separately and the worst wins. Swap that is merely *resident*
 never raises the level — pages parked there since yesterday cost nothing.
+
+## Every machine
+
+Ballast ships a host entry that BB runs on each enrolled machine, so the
+server, a laptop and any other machine BB reaches are all sampled where they
+run. Each one gets its own guard loop, history, activity log and relief plan.
+A machine that disconnects is shown as offline and its guard stops until it
+returns.
+
+The panel opens on the busiest machine and switches between them. Agent tools
+read the machine their thread runs on unless they pass `host`, and relief ids
+name the machine they were planned on, so an id can only ever signal processes
+on that machine, re-checked against a process table read there.
 
 ## Memory by thread
 
@@ -93,19 +113,23 @@ and idles completely when hidden.
 ## CLI
 
 ```sh
+bb ballast hosts               # one line per machine
 bb ballast status              # pressure and the signals behind it
 bb ballast top --limit 20      # largest consumers, by tree and by thread
 bb ballast plan                # candidates with ids
 bb ballast relieve --safe      # dry run; add --yes to apply
 bb ballast log                 # what the guard has done
-bb ballast restore             # undo a concurrency throttle
+bb ballast restore             # undo concurrency throttles
+
+# every command but hosts and restore takes --host <name|id>; without it,
+# it covers every connected machine
 ```
 
 ## Agent tools
 
-`ballast_status`, `ballast_plan`, `ballast_relieve`, plus a skill. While memory
-is under pressure Ballast injects the current numbers into every thread; below
-the watch threshold it contributes nothing.
+`ballast_status`, `ballast_plan`, `ballast_relieve`, plus a skill. While a
+machine is under pressure Ballast injects its numbers into every thread running
+on it; below the watch threshold it contributes nothing.
 
 ## Settings
 

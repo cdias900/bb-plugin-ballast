@@ -1,6 +1,6 @@
 ---
 name: ballast
-description: "Diagnose and relieve physical memory pressure on this machine. Use when a build or test run is killed, a command hangs or crawls, the machine starts paging, the user asks what is eating their RAM, or Ballast escalates memory pressure to you."
+description: "Diagnose and relieve physical memory pressure on this machine or any other machine BB runs agents on. Use when a build or test run is killed, a command hangs or crawls, the machine starts paging, the user asks what is eating their RAM, or Ballast escalates memory pressure to you."
 ---
 
 # Memory pressure
@@ -11,7 +11,10 @@ threads. Use its tools instead of `top`, `vm_stat`, `ps` or `memory_pressure`.
 ## Read the numbers first
 
 `ballast_status` reports used, headroom, swap, compression, and the largest
-consumers grouped by tree and by thread.
+consumers grouped by tree and by thread for the machine this thread runs on,
+plus one line for every other machine. Pass `host` (a machine name or id) to
+`ballast_status` or `ballast_plan` to read another machine. Relief ids name the
+machine they were planned on, so `ballast_relieve` needs no `host`.
 
 The number that matters is **headroom** — free plus clean file cache plus
 purgeable — not "% used". A machine at 90% used with 6 GB of cached files is
@@ -63,10 +66,14 @@ believe something outside it must be stopped, say so and let the user decide.
 ## Commands
 
 ```sh
+bb ballast hosts               # one line per machine
 bb ballast status              # pressure and the signals behind it
 bb ballast top --limit 20      # largest consumers, by tree and by thread
 bb ballast plan                # candidates with ids
 bb ballast relieve --safe      # dry run; add --yes to apply
 bb ballast log                 # what the guard has done
-bb ballast restore             # undo a concurrency throttle
+bb ballast restore             # undo concurrency throttles
+
+# every command but hosts and restore takes --host <name|id>; without it,
+# it covers every connected machine
 ```
