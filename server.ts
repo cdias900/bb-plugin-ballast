@@ -393,7 +393,12 @@ export default async function plugin(bb: BbPluginApi) {
     return window.reduce((sum, entry) => sum + entry, 0) / window.length;
   }
 
-  async function readPressure(host: HostState, config: Config, maxAgeMs = 0): Promise<Pressure> {
+  async function readPressure(
+    host: HostState,
+    config: Config,
+    maxAgeMs = 0,
+    signal?: AbortSignal,
+  ): Promise<Pressure> {
     // Serving a recent reading is not just a saving. Rates are deltas between
     // consecutive samples, so an extra out-of-band read — the sidebar chip
     // refreshing, say — would move the cursor forward and compute the paging
@@ -405,7 +410,7 @@ export default async function plugin(bb: BbPluginApi) {
     const { sample, cursor } = await hostClient.call(
       "sample",
       { cursor: host.cursor },
-      { hostId: host.id },
+      { hostId: host.id, signal },
     );
     host.cursor = cursor;
     const smoothed = {
@@ -1057,7 +1062,7 @@ export default async function plugin(bb: BbPluginApi) {
         // SDK call — a few milliseconds. This is all a healthy machine ever
         // pays, and it is the whole reason the guard can run on a short
         // interval without being part of the problem it monitors.
-        const pressure = await readPressure(host, config);
+        const pressure = await readPressure(host, config, 0, signal);
         if (signal.aborted) break;
         level = pressure.level;
         store.recordSample(host.id, pressure.sample);
@@ -1206,28 +1211,28 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.background.service("guard", {
     async start(signal) {
-      const guards = new Map<string, { controller: AbortController; done: Promise<void> }>();
+      const guards = new Map<string, AbortController>();
       while (!signal.aborted) {
         try {
           const connected = new Map((await connectedHosts()).map((host) => [host.id, host] as const));
           for (const [hostId, guard] of guards) {
             if (!connected.has(hostId)) {
-              guard.controller.abort();
+              guard.abort();
               guards.delete(hostId);
             }
           }
           for (const [hostId, host] of connected) {
             if (guards.has(hostId)) continue;
             const controller = new AbortController();
-            guards.set(hostId, { controller, done: guardHost(host, controller.signal) });
+            guards.set(hostId, controller);
+            void guardHost(host, controller.signal);
           }
         } catch (cause) {
           bb.log.warn(`guard: could not list machines: ${errorMessage(cause)}`);
         }
         await sleep(GUARD_RECONCILE_MS, signal);
       }
-      for (const guard of guards.values()) guard.controller.abort();
-      await Promise.all([...guards.values()].map((guard) => guard.done));
+      for (const guard of guards.values()) guard.abort();
     },
   });
 
