@@ -14,8 +14,9 @@ import { AttributionNote, ConsumerList, EmptyState, KindBand } from "@/component
 import { ReliefPanel } from "@/components/relief-panel";
 import { SettingsPanel } from "@/components/settings-panel";
 import { publishRailReading, railIcon } from "@/components/rail-icon";
+import { HostList, HostSwitcher, selectHost, useSelectedHost } from "@/components/host-switcher";
 import { formatAgo, formatBytes, formatPercent } from "@/lib/format";
-import { levelIcon, levelTone, toneFill, toneText, toneTrack } from "@/lib/ui";
+import { levelIcon, levelTone, toneText } from "@/lib/ui";
 import type { Overview, Plan, Pressure, ReliefResult } from "@/lib/contract";
 import type { rpcContract } from "./server";
 
@@ -38,20 +39,21 @@ const RAIL_ICON = "ballast-rail";
 /* data                                                                */
 /* ------------------------------------------------------------------ */
 
-function useOverview() {
+function useOverview(hostId: string | null) {
   const rpc = useRpc<typeof rpcContract>();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    rpc.call("overview").then(
+    rpc.call("overview", hostId === null ? {} : { hostId }).then(
       (next) => {
         setData(next);
         setError(null);
+        selectHost(next.hostId);
       },
       (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
     );
-  }, [rpc]);
+  }, [rpc, hostId]);
 
   useEffect(() => {
     load();
@@ -146,7 +148,9 @@ function ActivityLog({ overview }: { overview: Overview }) {
 
 function BallastPage() {
   const rpc = useRpc<typeof rpcContract>();
-  const { data, error, reload } = useOverview();
+  const selectedHostId = useSelectedHost();
+  const { data, error, reload } = useOverview(selectedHostId);
+  const hostId = data?.hostId ?? null;
   const [tab, setTab] = useState<Tab>("overview");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [result, setResult] = useState<ReliefResult | null>(null);
@@ -157,15 +161,16 @@ function BallastPage() {
   }, [data]);
 
   const refreshPlan = useCallback(() => {
+    if (hostId === null) return;
     setBusy(true);
-    rpc.call("plan", { force: true }).then(
+    rpc.call("plan", { hostId, force: true }).then(
       (next) => {
         setPlan(next);
         setBusy(false);
       },
       () => setBusy(false),
     );
-  }, [rpc]);
+  }, [rpc, hostId]);
 
   const relieve = useCallback(
     (ids: string[], dryRun: boolean) => {
@@ -187,11 +192,10 @@ function BallastPage() {
 
   if (error !== null) {
     return (
-      <EmptyState
-        icon="AlertTriangle"
-        title="Could not read memory"
-        body={error}
-      />
+      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+        <HostSwitcher activeHostId={selectedHostId ?? ""} />
+        <EmptyState icon="AlertTriangle" title="Could not read memory" body={error} />
+      </div>
     );
   }
   if (data === null) {
@@ -203,6 +207,7 @@ function BallastPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <HostSwitcher activeHostId={data.hostId} />
       <PressureBand pressure={pressure} />
       <GuardBanner overview={data} onOpenSettings={() => setTab("settings")} />
 
@@ -293,15 +298,17 @@ function BallastPage() {
 
 function PanelHeaderActions() {
   const rpc = useRpc<typeof rpcContract>();
+  const hostId = useSelectedHost();
   const [busy, setBusy] = useState(false);
   return (
     <Button
       size="sm"
       variant="outline"
-      disabled={busy}
+      disabled={busy || hostId === null}
       onClick={() => {
+        if (hostId === null) return;
         setBusy(true);
-        rpc.call("escalate", {}).finally(() => setBusy(false));
+        rpc.call("escalate", { hostId }).finally(() => setBusy(false));
       }}
     >
       <Icon name="Sparkles" className="mr-1.5 size-3.5" />
@@ -353,47 +360,9 @@ function RailFeed() {
 }
 
 function HomepageMemory() {
-  const rpc = useRpc<typeof rpcContract>();
-  const [pressure, setPressure] = useState<Pressure | null>(null);
-
-  const load = useCallback(() => {
-    rpc.call("pressure").then(setPressure, () => {});
-  }, [rpc]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-  useRealtime("pressure", load);
-
-  if (pressure === null) return null;
-  const tone = levelTone(pressure.level);
-  const { sample } = pressure;
-  const used = sample.totalBytes > 0 ? sample.usedBytes / sample.totalBytes : 0;
-
   return (
     <div className="rounded-lg border border-border bg-card px-3 py-2.5">
-      <div className="flex items-center gap-3">
-        <Icon name={levelIcon(pressure.level)} className={cn("size-5 shrink-0", toneText[tone])} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <span className={cn("text-lg font-semibold tabular-nums", toneText[tone])}>
-              {formatPercent(used, 1)}
-            </span>
-            <span className="text-sm text-muted-foreground">
-              used · {formatBytes(sample.headroomBytes)} headroom
-            </span>
-          </div>
-          <p className="truncate text-xs text-muted-foreground">{pressure.reason}</p>
-        </div>
-      </div>
-      {/* toneFill, never a class built by string manipulation — Tailwind only
-          emits classes it can see literally in the source. */}
-      <div className={cn("mt-2 h-1.5 w-full overflow-hidden rounded-full", toneTrack[tone])}>
-        <div
-          className={cn("h-full rounded-full", toneFill[tone])}
-          style={{ width: `${Math.min(100, used * 100)}%` }}
-        />
-      </div>
+      <HostList />
     </div>
   );
 }

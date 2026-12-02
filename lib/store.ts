@@ -33,6 +33,18 @@ export const MIGRATIONS = [
      thread_id TEXT
    )`,
   `CREATE INDEX IF NOT EXISTS guard_events_at ON guard_events (at_ms DESC)`,
+  `CREATE TABLE IF NOT EXISTS host_samples (
+     host_id TEXT NOT NULL,
+     at_ms INTEGER NOT NULL,
+     used_bytes INTEGER NOT NULL,
+     headroom_bytes INTEGER NOT NULL,
+     swap_used_bytes INTEGER NOT NULL,
+     compressed_bytes INTEGER NOT NULL,
+     PRIMARY KEY (host_id, at_ms)
+   )`,
+  `DROP TABLE IF EXISTS samples`,
+  `ALTER TABLE guard_events ADD COLUMN host_id TEXT`,
+  `CREATE INDEX IF NOT EXISTS guard_events_host_at ON guard_events (host_id, at_ms DESC)`,
 ];
 
 /** Six hours at a ten-second sample. Enough to see a build tip the machine over. */
@@ -45,12 +57,12 @@ export class Store {
 
   constructor(private readonly db: Database) {
     this.insertSample = db.prepare(
-      `INSERT OR REPLACE INTO samples (at_ms, used_bytes, headroom_bytes, swap_used_bytes, compressed_bytes)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO host_samples (host_id, at_ms, used_bytes, headroom_bytes, swap_used_bytes, compressed_bytes)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     );
     this.insertEvent = db.prepare(
-      `INSERT INTO guard_events (at_ms, level, headroom_bytes, used_fraction, action, detail, bytes_freed, thread_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO guard_events (host_id, at_ms, level, headroom_bytes, used_fraction, action, detail, bytes_freed, thread_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
   }
 
@@ -86,8 +98,9 @@ export class Store {
    */
   private lastPruneMs = 0;
 
-  recordSample(sample: MemorySample): void {
+  recordSample(hostId: string, sample: MemorySample): void {
     this.insertSample.run(
+      hostId,
       sample.atMs,
       sample.usedBytes,
       sample.headroomBytes,
@@ -97,7 +110,7 @@ export class Store {
     const now = Date.now();
     if (now - this.lastPruneMs > 600_000) {
       this.lastPruneMs = now;
-      this.db.prepare(`DELETE FROM samples WHERE at_ms < ?`).run(now - HISTORY_RETENTION_MS);
+      this.db.prepare(`DELETE FROM host_samples WHERE at_ms < ?`).run(now - HISTORY_RETENTION_MS);
     }
   }
 
@@ -108,18 +121,20 @@ export class Store {
    * pixels wide. Bucketing by nth-row keeps the shape and the extremes without
    * shipping twenty times more data than the chart can draw.
    */
-  history(limit = 240): HistoryPoint[] {
+  history(hostId: string, limit = 240): HistoryPoint[] {
     const total = (
-      this.db.prepare(`SELECT COUNT(*) AS n FROM samples`).get() as { n: number }
+      this.db.prepare(`SELECT COUNT(*) AS n FROM host_samples WHERE host_id = ?`).get(hostId) as {
+        n: number;
+      }
     ).n;
     const stride = Math.max(1, Math.ceil(total / limit));
     const rows = this.db
       .prepare(
         `SELECT at_ms, used_bytes, headroom_bytes, swap_used_bytes, compressed_bytes
-         FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY at_ms) AS rn FROM samples)
+         FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY at_ms) AS rn FROM host_samples WHERE host_id = ?)
          WHERE rn % ? = 0 ORDER BY at_ms`,
       )
-      .all(stride) as Array<{
+      .all(hostId, stride) as Array<{
       at_ms: number;
       used_bytes: number;
       headroom_bytes: number;
@@ -137,6 +152,7 @@ export class Store {
 
   recordGuardEvent(event: Omit<GuardEvent, "id">): void {
     this.insertEvent.run(
+      event.hostId,
       event.atMs,
       event.level,
       event.headroomBytes,
@@ -154,11 +170,16 @@ export class Store {
       .run(EVENT_RETENTION);
   }
 
-  events(limit = 50): GuardEvent[] {
-    const rows = this.db
-      .prepare(`SELECT * FROM guard_events ORDER BY at_ms DESC LIMIT ?`)
-      .all(limit) as Array<{
+  events(limit = 50, hostId: string | null = null): GuardEvent[] {
+    const rows = (
+      hostId === null
+        ? this.db.prepare(`SELECT * FROM guard_events ORDER BY at_ms DESC LIMIT ?`).all(limit)
+        : this.db
+            .prepare(`SELECT * FROM guard_events WHERE host_id = ? ORDER BY at_ms DESC LIMIT ?`)
+            .all(hostId, limit)
+    ) as Array<{
       id: number;
+      host_id: string | null;
       at_ms: number;
       level: string;
       headroom_bytes: number;
@@ -170,6 +191,7 @@ export class Store {
     }>;
     return rows.map((row) => ({
       id: row.id,
+      hostId: row.host_id,
       atMs: row.at_ms,
       level: row.level as PressureLevel,
       headroomBytes: row.headroom_bytes,

@@ -225,6 +225,7 @@ export type ReliefResult = z.infer<typeof reliefResultSchema>;
 
 export const guardEventSchema = z.object({
   id: z.number(),
+  hostId: z.string().nullable(),
   atMs: z.number(),
   level: pressureLevelSchema,
   headroomBytes: z.number(),
@@ -268,9 +269,22 @@ export const overviewSchema = z.object({
   plan: planSchema.nullable(),
   /** True when agent escalation is on but no project has been chosen yet. */
   escalationUnconfigured: z.boolean(),
+  hostId: z.string(),
+  hostName: z.string(),
   hostname: z.string(),
 });
 export type Overview = z.infer<typeof overviewSchema>;
+
+export const hostSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  connected: z.boolean(),
+  level: pressureLevelSchema.nullable(),
+  usedFraction: z.number().nullable(),
+  headroomBytes: z.number().nullable(),
+  error: z.string().nullable(),
+});
+export type HostSummary = z.infer<typeof hostSummarySchema>;
 
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
@@ -326,10 +340,11 @@ export const rpcShape = {
   config: { input: z.null(), output: configSchema },
   configSet: { input: configPatchSchema, output: configSchema },
   projects: { input: z.null(), output: z.object({ projects: z.array(projectRefSchema) }) },
-  overview: { input: z.null(), output: overviewSchema },
+  hosts: { input: z.null(), output: z.object({ hosts: z.array(hostSummarySchema) }) },
+  overview: { input: z.object({ hostId: z.string().optional() }).strict(), output: overviewSchema },
   pressure: { input: z.null(), output: pressureSchema },
   plan: {
-    input: z.object({ force: z.boolean().optional() }).strict(),
+    input: z.object({ hostId: z.string(), force: z.boolean().optional() }).strict(),
     output: planSchema,
   },
   relieve: {
@@ -339,7 +354,7 @@ export const rpcShape = {
     output: reliefResultSchema,
   },
   escalate: {
-    input: z.object({ note: z.string().optional() }).strict(),
+    input: z.object({ hostId: z.string(), note: z.string().optional() }).strict(),
     output: z.object({ threadId: z.string().nullable(), started: z.boolean(), message: z.string() }),
   },
   restoreThrottle: { input: z.null(), output: z.object({ ok: z.boolean(), message: z.string() }) },
